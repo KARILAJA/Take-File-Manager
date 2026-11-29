@@ -73,8 +73,8 @@ npm run tauri build
 ```
 Hasil build akan tersedia di:
 - Binary utama: `src-tauri\target\release\turboget.exe`
-- Installer NSIS: `src-tauri\target\release\bundle\nsis\Take File Manager_0.1.0_x64-setup.exe`
-- Installer MSI: `src-tauri\target\release\bundle\msi\Take File Manager_0.1.0_x64_en-US.msi`
+- Installer NSIS: `src-tauri\target\release\bundle\nsis\Take File Manager_0.2.0_x64-setup.exe`
+- Installer MSI: `src-tauri\target\release\bundle\msi\Take File Manager_0.2.0_x64_en-US.msi`
 
 *(Catatan: Jika menemui kendala memori saat kompilasi paralel di Windows, jalankan dengan `$env:CARGO_BUILD_JOBS="2"` sebelum `npm run tauri build`.)*
 

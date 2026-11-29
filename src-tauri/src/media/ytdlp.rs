@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,12 +227,121 @@ pub fn find_binary(name: &str, env_var: &str) -> Option<PathBuf> {
     None
 }
 
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{}", rest));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+fn is_reparse_point(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolves directory junctions/symlinks to real directories and drops inaccessible/untrusted mount points
+/// so child Python/yt-dlp processes never hit Windows `WinError 448` when scanning `PATH`.
+fn resolve_safe_dir(dir: &Path) -> Option<PathBuf> {
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    // Canonicalize checks every ancestor component so junctions anywhere in the path
+    // are resolved cleanly (or dropped if untrusted / inaccessible).
+    let resolved = strip_windows_verbatim_prefix(std::fs::canonicalize(dir).ok()?);
+    let r_meta = std::fs::symlink_metadata(&resolved).ok()?;
+    if !r_meta.is_dir() || is_reparse_point(&resolved) {
+        return None;
+    }
+    if std::fs::read_dir(&resolved).is_err() {
+        return None;
+    }
+    Some(resolved)
+}
+
+fn resolve_safe_binary(path: PathBuf) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(&path) {
+        let cleaned = strip_windows_verbatim_prefix(canon);
+        if cleaned.exists() {
+            return cleaned;
+        }
+    }
+    path
+}
+
+fn sanitize_path_dirs<I>(candidates: I) -> Vec<PathBuf>
+where
+    I: IntoIterator<Item = PathBuf>,
+{
+    let mut result = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for dir in candidates {
+        if let Some(safe) = resolve_safe_dir(&dir) {
+            let key = if cfg!(windows) {
+                safe.to_string_lossy().to_ascii_lowercase()
+            } else {
+                safe.to_string_lossy().into_owned()
+            };
+            if seen.insert(key) {
+                result.push(safe);
+            }
+        }
+    }
+    result
+}
+
+fn build_sanitized_path_env() -> Option<OsString> {
+    let mut candidates = vec![managed_bin_dir()];
+    for (bin, env_key) in [
+        ("ffmpeg", "TURBOGET_FFMPEG_PATH"),
+        ("deno", "TURBOGET_DENO_PATH"),
+        ("node", "TURBOGET_NODE_PATH"),
+    ] {
+        if let Some(p) = find_binary(bin, env_key) {
+            if let Some(parent) = resolve_safe_binary(p).parent() {
+                candidates.push(parent.to_path_buf());
+            }
+        }
+    }
+    if let Some(path_env) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path_env));
+    }
+    let dirs = sanitize_path_dirs(candidates);
+    if dirs.is_empty() {
+        None
+    } else {
+        std::env::join_paths(dirs).ok()
+    }
+}
+
 fn find_js_runtime_arg() -> Option<String> {
     if let Some(deno) = find_binary("deno", "TURBOGET_DENO_PATH") {
-        return Some(format!("deno:{}", deno.to_string_lossy()));
+        let resolved = resolve_safe_binary(deno);
+        return Some(format!("deno:{}", resolved.to_string_lossy()));
     }
     if let Some(node) = find_binary("node", "TURBOGET_NODE_PATH") {
-        return Some(format!("node:{}", node.to_string_lossy()));
+        let resolved = resolve_safe_binary(node);
+        return Some(format!("node:{}", resolved.to_string_lossy()));
     }
     None
 }
@@ -263,9 +374,32 @@ pub fn filter_ytdlp_headers<'a>(
 }
 
 fn build_ytdlp_base_cmd(ytdlp_bin: &Path, url: &str, headers: &[(String, String)]) -> Command {
-    let mut cmd = Command::new(ytdlp_bin);
+    let resolved_ytdlp = resolve_safe_binary(ytdlp_bin.to_path_buf());
+    let mut cmd = Command::new(&resolved_ytdlp);
     apply_no_window(&mut cmd);
+
+    if let Some(clean_path) = build_sanitized_path_env() {
+        cmd.env("PATH", clean_path);
+    }
+    for var in ["TEMP", "TMP"] {
+        if let Some(val) = std::env::var_os(var) {
+            if let Some(safe) = resolve_safe_dir(Path::new(&val)) {
+                cmd.env(var, safe);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if is_reparse_point(&cwd) {
+            if let Some(safe_bin) = resolve_safe_dir(&managed_bin_dir()) {
+                cmd.current_dir(safe_bin);
+            }
+        }
+    }
+
     cmd.args(["--no-playlist", "--no-warnings"]);
+    if let Some(ff) = find_binary("ffmpeg", "TURBOGET_FFMPEG_PATH") {
+        cmd.arg("--ffmpeg-location").arg(resolve_safe_binary(ff));
+    }
     if let Some(rt) = find_js_runtime_arg() {
         cmd.args(["--js-runtimes", &rt]);
     }
@@ -1007,10 +1141,6 @@ where
     ])
     .arg(&out_tmpl);
 
-    if let Some(ref ff) = ffmpeg_bin {
-        cmd.arg("--ffmpeg-location").arg(ff);
-    }
-
     if req.audio_only {
         cmd.args(["-x", "--audio-format", "mp3"]);
     } else if let Some(ref fid) = req.format_id {
@@ -1179,5 +1309,20 @@ mod tests {
         ];
         let yt_filtered = filter_ytdlp_headers("https://www.youtube.com/watch?v=abc", &sample_hdrs);
         assert_eq!(yt_filtered, vec![("Referer", "https://www.youtube.com/")]);
+    }
+
+    #[test]
+    fn test_sanitize_path_dirs_deduplicates_and_drops_missing() {
+        let existing = std::env::temp_dir();
+        let expected = strip_windows_verbatim_prefix(std::fs::canonicalize(&existing).unwrap());
+        let missing = existing.join("turboget_definitely_missing_dir_xyz_999");
+        let cleaned = sanitize_path_dirs(vec![existing.clone(), missing, existing]);
+        assert_eq!(cleaned, vec![expected]);
+
+        if let Some(path_env) = build_sanitized_path_env() {
+            for dir in std::env::split_paths(&path_env) {
+                assert!(!is_reparse_point(&dir), "reparse point remained in PATH: {:?}", dir);
+            }
+        }
     }
 }

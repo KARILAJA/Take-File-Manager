@@ -4,6 +4,8 @@ import {
   CheckCircle,
   PauseCircle,
   AlertCircle,
+  FileWarning,
+  RotateCcw,
   RefreshCw,
   Search,
   ArrowUpDown,
@@ -51,6 +53,7 @@ export const DownloadList: React.FC = () => {
     setDeleteModalTargetIds,
     setChecksumTargetItem,
     resumeDownload,
+    redownloadItem,
     pauseDownload,
     bulkResume,
     bulkPause,
@@ -59,15 +62,22 @@ export const DownloadList: React.FC = () => {
     t,
   } = useAppStore();
 
+  const isMissingItem = (item: DownloadItem) =>
+    (item.status === "completed" && Boolean(item.file_missing)) || item.status === "missing";
+
   // Filter items
   const filteredDownloads = downloads.filter((item) => {
+    const missing = isMissingItem(item);
     if (filter === "downloading" && item.status !== "downloading" && item.status !== "probing") {
       return false;
     }
-    if (filter === "unfinished" && item.status === "completed") {
+    if (filter === "unfinished" && (item.status === "completed" || item.status === "missing")) {
       return false;
     }
-    if (filter === "completed" && item.status !== "completed") {
+    if (filter === "completed" && (item.status !== "completed" || missing)) {
+      return false;
+    }
+    if (filter === "missing" && !missing) {
       return false;
     }
     if (
@@ -124,8 +134,16 @@ export const DownloadList: React.FC = () => {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
+  const getStatusBadge = (item: DownloadItem) => {
+    if (isMissingItem(item)) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-tg-tertiary/15 px-2 py-0.5 text-[11px] font-medium text-tg-tertiary border border-tg-tertiary/40">
+          <FileWarning className="h-3 w-3" />
+          {t("missing")}
+        </span>
+      );
+    }
+    switch (item.status) {
       case "downloading":
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-tg-primary-container/15 px-2 py-0.5 text-[11px] font-medium text-tg-primary border border-tg-primary/30 animate-pulse">
@@ -171,7 +189,7 @@ export const DownloadList: React.FC = () => {
       default:
         return (
           <span className="inline-flex items-center rounded-full bg-tg-high px-2 py-0.5 text-[11px] text-tg-muted">
-            {status}
+            {item.status}
           </span>
         );
     }
@@ -187,7 +205,7 @@ export const DownloadList: React.FC = () => {
   };
 
   const handleDoubleClick = (item: DownloadItem) => {
-    if (item.status === "completed") {
+    if (item.status === "completed" && !isMissingItem(item)) {
       openFile(joinPath(item.save_dir, item.file_name));
     } else {
       setSelectedId(item.id);
@@ -199,7 +217,7 @@ export const DownloadList: React.FC = () => {
   const activeDownloads = downloads.filter(
     (d) => d.status === "downloading" || d.status === "probing"
   );
-  const completedCount = downloads.filter((d) => d.status === "completed").length;
+  const completedCount = downloads.filter((d) => d.status === "completed" && !isMissingItem(d)).length;
   const totalSpeedBps = activeDownloads.reduce((sum, d) => sum + (d.speed_bps || 0), 0);
   const sparkPoints = globalSpeedHistory.length > 0 ? globalSpeedHistory : [0, 0, 0, 0];
   const maxSpark = Math.max(...sparkPoints, 1024 * 1024);
@@ -216,6 +234,7 @@ export const DownloadList: React.FC = () => {
               { id: "downloading", label: "Active" },
               { id: "completed", label: "Completed" },
               { id: "paused", label: "Paused" },
+              { id: "missing", label: t("missing") },
             ].map((pill) => (
               <button
                 key={pill.id}
@@ -368,7 +387,7 @@ export const DownloadList: React.FC = () => {
                         {item.file_name}
                       </span>
                     </div>
-                    {getStatusBadge(item.status)}
+                    {getStatusBadge(item)}
                   </div>
                   <div className="flex justify-between text-[11px] text-tg-muted font-mono mb-1.5 tabular-nums">
                     <span>{formatBytes(item.downloaded)} / {formatBytes(item.total_bytes)}</span>
@@ -377,7 +396,9 @@ export const DownloadList: React.FC = () => {
                   <div className="h-2 w-full overflow-hidden rounded-full bg-tg-lowest mb-2">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        item.status === "completed"
+                        isMissingItem(item)
+                          ? "bg-tg-tertiary"
+                          : item.status === "completed"
                           ? "bg-tg-secondary"
                           : item.status === "failed"
                           ? "bg-tg-error"
@@ -392,6 +413,10 @@ export const DownloadList: React.FC = () => {
                       {item.status === "downloading" ? (
                         <button onClick={() => pauseDownload(item.id)} className="p-1 hover:text-tg-tertiary" title={t("pause")}>
                           <Pause className="h-3.5 w-3.5" />
+                        </button>
+                      ) : isMissingItem(item) ? (
+                        <button onClick={() => redownloadItem(item.id)} className="p-1 hover:text-tg-secondary" title={t("redownload")}>
+                          <RotateCcw className="h-3.5 w-3.5 text-tg-tertiary" />
                         </button>
                       ) : item.status !== "completed" ? (
                         <button onClick={() => resumeDownload(item.id)} className="p-1 hover:text-tg-secondary" title={t("resume")}>
@@ -514,7 +539,7 @@ export const DownloadList: React.FC = () => {
                     <td className="px-3 py-2 font-mono text-tg-muted tabular-nums">
                       {formatBytes(item.total_bytes || item.downloaded)}
                     </td>
-                    <td className="px-3 py-2">{getStatusBadge(item.status)}</td>
+                    <td className="px-3 py-2">{getStatusBadge(item)}</td>
                     <td className="px-3 py-2">
                       <div className="w-full space-y-1">
                         <div className="flex justify-between text-[10px] text-tg-muted font-mono tabular-nums">
@@ -526,7 +551,9 @@ export const DownloadList: React.FC = () => {
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-tg-lowest">
                           <div
                             className={`h-full transition-all duration-300 ${
-                              item.status === "completed"
+                              isMissingItem(item)
+                                ? "bg-tg-tertiary"
+                                : item.status === "completed"
                                 ? "bg-tg-secondary"
                                 : item.status === "failed"
                                 ? "bg-tg-error"
@@ -560,6 +587,14 @@ export const DownloadList: React.FC = () => {
                             className="rounded p-1 hover:bg-tg-lowest text-tg-tertiary"
                           >
                             <Pause className="h-3.5 w-3.5" />
+                          </button>
+                        ) : isMissingItem(item) ? (
+                          <button
+                            onClick={() => redownloadItem(item.id)}
+                            title={t("redownload")}
+                            className="rounded p-1 hover:bg-tg-lowest text-tg-tertiary"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
                           </button>
                         ) : item.status !== "completed" ? (
                           <button

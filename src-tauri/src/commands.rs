@@ -47,6 +47,8 @@ pub struct DownloadItemDto {
     pub eta_seconds: Option<u64>,
     pub created_at: i64,
     pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub file_missing: bool,
 }
 
 pub fn detect_category(file_name: &str) -> &'static str {
@@ -112,10 +114,10 @@ pub async fn add_download(
     manager: State<'_, DownloadManager>,
     args: AddDownloadArgs,
 ) -> Result<String, String> {
-    let save_dir = args
-        .save_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(default_download_dir);
+    let save_dir = match args.save_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => manager.get_effective_default_save_dir().await,
+    };
 
     if args.is_media.unwrap_or(false)
         || args.audio_only.unwrap_or(false)
@@ -166,6 +168,14 @@ pub async fn resume_download(
 }
 
 #[command]
+pub async fn redownload_download(
+    manager: State<'_, DownloadManager>,
+    id: String,
+) -> Result<(), String> {
+    manager.redownload(&id).await.map_err(|e| e.to_string())
+}
+
+#[command]
 pub async fn cancel_download(
     manager: State<'_, DownloadManager>,
     id: String,
@@ -193,6 +203,10 @@ pub async fn delete_download(
     }
 
     Ok(())
+}
+
+pub fn is_downloaded_file_missing(status: DownloadStatus, save_dir: &str, file_name: &str) -> bool {
+    status == DownloadStatus::Completed && !Path::new(save_dir).join(file_name).exists()
 }
 
 fn record_to_dto(manager: &DownloadManager, r: crate::storage::db::DownloadRecord) -> DownloadItemDto {
@@ -238,6 +252,8 @@ fn record_to_dto(manager: &DownloadManager, r: crate::storage::db::DownloadRecor
         None
     };
 
+    let file_missing = is_downloaded_file_missing(r.status, &r.save_dir, &r.file_name);
+
     DownloadItemDto {
         id: r.id,
         url: r.url,
@@ -256,6 +272,7 @@ fn record_to_dto(manager: &DownloadManager, r: crate::storage::db::DownloadRecor
         eta_seconds,
         created_at: r.created_at,
         completed_at: r.completed_at,
+        file_missing,
     }
 }
 
@@ -558,11 +575,10 @@ pub async fn media_download(
     manager: State<'_, DownloadManager>,
     args: MediaDownloadArgs,
 ) -> Result<String, String> {
-    let save_dir = args
-        .save_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_download_dir);
+    let save_dir = match args.save_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => manager.get_effective_default_save_dir().await,
+    };
 
     manager
         .add_media_download(crate::manager::MediaDownloadManagerReq {
@@ -607,11 +623,10 @@ pub async fn add_batch(
     args: BatchDownloadArgs,
 ) -> Result<Vec<String>, String> {
     let urls = crate::sitegrab::batch::parse_pasted_urls(&args.urls_or_text);
-    let save_dir = args
-        .save_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_download_dir);
+    let save_dir = match args.save_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => manager.get_effective_default_save_dir().await,
+    };
 
     let mut ids = Vec::with_capacity(urls.len());
     for url in urls {
@@ -639,11 +654,10 @@ pub async fn add_from_pattern(
 ) -> Result<Vec<String>, String> {
     let urls = crate::sitegrab::batch::expand_url_pattern(&args.urls_or_text)
         .map_err(|e| e.to_string())?;
-    let save_dir = args
-        .save_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_download_dir);
+    let save_dir = match args.save_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => manager.get_effective_default_save_dir().await,
+    };
 
     let mut ids = Vec::with_capacity(urls.len());
     for url in urls {
@@ -689,10 +703,10 @@ pub async fn import_list(
 ) -> Result<Vec<String>, String> {
     let entries = crate::sitegrab::batch::import_downloads(&content, &format)
         .map_err(|e| e.to_string())?;
-    let fallback_dir = save_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_download_dir);
+    let fallback_dir = match save_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => manager.get_effective_default_save_dir().await,
+    };
 
     let mut ids = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -828,8 +842,38 @@ pub async fn check_app_update(
 }
 
 #[command]
-pub fn get_default_download_dir() -> String {
+pub async fn get_default_download_dir(manager: State<'_, DownloadManager>) -> Result<String, String> {
+    Ok(manager
+        .get_effective_default_save_dir()
+        .await
+        .to_string_lossy()
+        .to_string())
+}
+
+#[command]
+pub fn get_os_download_dir() -> String {
     default_download_dir().to_string_lossy().to_string()
+}
+
+#[command]
+pub async fn get_save_dir_history(manager: State<'_, DownloadManager>) -> Result<Vec<String>, String> {
+    Ok(manager.get_save_dir_history().await)
+}
+
+#[command]
+pub async fn record_save_dir(
+    manager: State<'_, DownloadManager>,
+    dir: String,
+) -> Result<Vec<String>, String> {
+    Ok(manager.record_save_dir(&dir).await)
+}
+
+#[command]
+pub async fn remove_save_dir_history(
+    manager: State<'_, DownloadManager>,
+    dir: String,
+) -> Result<Vec<String>, String> {
+    Ok(manager.remove_save_dir_history(&dir).await)
 }
 
 #[command]
@@ -1055,6 +1099,26 @@ pub fn browser_integrate(
 pub fn get_extension_dir() -> Option<String> {
     crate::system::native_host::resolve_extension_dir()
         .map(|p| p.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_downloaded_file_missing_tracks_disk_presence() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir_str = dir.path().to_string_lossy().to_string();
+        let file_path = dir.path().join("present.zip");
+        std::fs::write(&file_path, b"zip").unwrap();
+
+        assert!(!is_downloaded_file_missing(DownloadStatus::Completed, &dir_str, "present.zip"));
+        assert!(is_downloaded_file_missing(DownloadStatus::Completed, &dir_str, "deleted.zip"));
+        assert!(!is_downloaded_file_missing(DownloadStatus::Paused, &dir_str, "deleted.zip"));
+
+        std::fs::remove_file(&file_path).unwrap();
+        assert!(is_downloaded_file_missing(DownloadStatus::Completed, &dir_str, "present.zip"));
+    }
 }
 
 

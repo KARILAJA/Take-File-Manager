@@ -134,9 +134,18 @@ impl SegmentManager {
 
     pub fn record_progress(&mut self, idx: u32, bytes_written: u64) {
         if let Some(seg) = self.segments.iter_mut().find(|s| s.idx == idx) {
-            seg.written += bytes_written;
+            let max_len = seg.end_byte.saturating_sub(seg.start_byte) + 1;
+            seg.written = seg.written.saturating_add(bytes_written).min(max_len);
             if seg.remaining() == 0 {
                 seg.completed = true;
+                seg.assigned_worker = None;
+            }
+        }
+    }
+
+    pub fn release_segment(&mut self, idx: u32) {
+        if let Some(seg) = self.segments.iter_mut().find(|s| s.idx == idx) {
+            if !seg.completed {
                 seg.assigned_worker = None;
             }
         }

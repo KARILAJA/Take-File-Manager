@@ -204,7 +204,9 @@ export const DownloadDetailModal: React.FC = () => {
               </div>
               <div className="pt-1.5 flex justify-between gap-4">
                 <span className="text-tg-muted">Status:</span>
-                <span className="uppercase text-tg-secondary">{item.status}</span>
+                <span className={`uppercase ${item.file_missing ? "text-tg-tertiary" : "text-tg-secondary"}`}>
+                  {item.file_missing ? `${item.status} (file hilang)` : item.status}
+                </span>
               </div>
               {item.error && (
                 <div className="pt-1.5 flex justify-between gap-4">
@@ -219,7 +221,7 @@ export const DownloadDetailModal: React.FC = () => {
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-tg-outline/30 bg-tg-low px-4 py-2.5">
           <div className="flex items-center gap-2">
-            {item.status === "completed" && (
+            {item.status === "completed" && !item.file_missing && (
               <button
                 onClick={() => {
                   setDetailModalOpen(false);

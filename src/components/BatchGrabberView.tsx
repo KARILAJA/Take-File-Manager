@@ -8,7 +8,6 @@ import {
   Sparkles,
   CheckSquare,
   ArrowLeft,
-  Folder,
   Copy,
   Film,
   Search,
@@ -18,13 +17,13 @@ import {
 import { useAppStore, CrawledItem, MediaProbeResult, MediaToolsStatus } from "../store";
 import { formatBytes } from "../utils/format";
 import { prepareVideoFormatOptions, prepareAudioFormatOptions } from "../utils/mediaFormats";
+import { SaveDirPicker } from "./SaveDirPicker";
 
 export const BatchGrabberView: React.FC = () => {
   const {
     queues,
     setActiveView,
     getDefaultDownloadDir,
-    pickFolder,
     expandUrlPattern,
     addBatch,
     addFromPattern,
@@ -115,11 +114,6 @@ export const BatchGrabberView: React.FC = () => {
     } catch (e) {
       setBatchNotice(`Gagal mengunduh video: ${String(e)}`);
     }
-  };
-
-  const handleBrowse = async () => {
-    const dir = await pickFolder(saveDir || undefined);
-    if (dir) setSaveDir(dir);
   };
 
   const handlePreviewPattern = async () => {
@@ -299,20 +293,7 @@ export const BatchGrabberView: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 rounded-xl border border-tg-outline/30 bg-tg-card p-3 mb-3">
         <div className="md:col-span-5">
           <label className="block text-[11px] text-tg-muted mb-1">Folder Simpan Tujuan</label>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={saveDir}
-              onChange={(e) => setSaveDir(e.target.value)}
-              className="flex-1 rounded-lg border border-tg-outline/40 bg-tg-lowest px-2.5 py-1.5 font-mono text-tg-ink"
-            />
-            <button
-              onClick={handleBrowse}
-              className="rounded-lg border border-tg-outline/40 bg-tg-high px-2.5 py-1.5 hover:bg-tg-highest"
-            >
-              <Folder className="h-4 w-4 text-tg-tertiary" />
-            </button>
-          </div>
+          <SaveDirPicker value={saveDir} onChange={setSaveDir} />
         </div>
 
         <div className="md:col-span-3">

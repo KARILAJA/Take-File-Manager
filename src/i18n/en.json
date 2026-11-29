@@ -17,6 +17,8 @@
   "downloading": "Downloading",
   "completed": "Completed",
   "paused_failed": "Paused / Failed",
+  "missing": "Missing",
+  "redownload": "Re-download",
   "grabber_projects": "Grabber Projects",
   "queues_scheduler": "Queues & Scheduler",
   "categories": "Categories",

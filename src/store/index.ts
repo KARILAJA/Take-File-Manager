@@ -19,6 +19,7 @@ export interface DownloadItem {
   eta_seconds?: number;
   created_at: number;
   completed_at?: number;
+  file_missing?: boolean;
 }
 
 export interface SegmentItem {
@@ -251,6 +252,25 @@ export interface DownloadToast {
 export type ActiveView = "downloads" | "grabber" | "scheduler";
 
 export const mockDownloads: DownloadItem[] = [];
+export const mockSaveDirHistory: string[] = [];
+let mockLastSaveDir: string | null = null;
+
+function normalizeDirCompareKey(dir: string): string {
+  const t = dir.trim();
+  const trimmed = t.length > 3 ? t.replace(/[\\/]+$/, "") : t;
+  return trimmed.replace(/\//g, "\\").toLowerCase();
+}
+
+function recordMockSaveDir(dir: string): string[] {
+  const clean = dir.trim();
+  if (!clean) return [...mockSaveDirHistory];
+  mockLastSaveDir = clean;
+  const key = normalizeDirCompareKey(clean);
+  const filtered = mockSaveDirHistory.filter((d) => normalizeDirCompareKey(d) !== key);
+  mockSaveDirHistory.splice(0, mockSaveDirHistory.length, clean, ...filtered.slice(0, 11));
+  return [...mockSaveDirHistory];
+}
+
 const mockQueues: QueueRecord[] = [
   { id: "default", name: "Antrean Utama", max_concurrent: 3, speed_limit: null, enabled: true },
 ];
@@ -292,11 +312,13 @@ export async function tauriInvoke<T>(cmd: string, args: Record<string, unknown> 
     const params = (args.args as AddDownloadParams) || { url: "" };
     const id = "mock-" + Math.random().toString(36).substring(2, 9);
     const fileName = params.file_name || params.url.split("/").pop() || "file.bin";
+    const resolvedSaveDir = params.save_dir?.trim() || mockLastSaveDir || "E:/Project/idm/downloads";
+    recordMockSaveDir(resolvedSaveDir);
     const item: DownloadItem = {
       id,
       url: params.url,
       file_name: fileName,
-      save_dir: params.save_dir || "E:/Project/idm/downloads",
+      save_dir: resolvedSaveDir,
       total_bytes: 45 * 1024 * 1024,
       downloaded: params.start_now ? 5 * 1024 * 1024 : 0,
       status: params.start_now ? "downloading" : "paused",
@@ -335,6 +357,19 @@ export async function tauriInvoke<T>(cmd: string, args: Record<string, unknown> 
     if (item) {
       item.status = "paused";
       item.speed_bps = 0;
+    }
+    return {} as unknown as T;
+  }
+
+  if (cmd === "redownload_download") {
+    const id = args.id as string;
+    const item = mockDownloads.find((d) => d.id === id);
+    if (item) {
+      item.status = "downloading";
+      item.downloaded = 0;
+      item.progress_percent = 0;
+      item.file_missing = false;
+      item.completed_at = undefined;
     }
     return {} as unknown as T;
   }
@@ -521,7 +556,26 @@ export async function tauriInvoke<T>(cmd: string, args: Record<string, unknown> 
   }
 
   if (cmd === "get_default_download_dir") {
+    return (mockLastSaveDir || "E:/Project/idm/downloads") as unknown as T;
+  }
+
+  if (cmd === "get_os_download_dir") {
     return "E:/Project/idm/downloads" as unknown as T;
+  }
+
+  if (cmd === "get_save_dir_history") {
+    return [...mockSaveDirHistory] as unknown as T;
+  }
+
+  if (cmd === "record_save_dir") {
+    return recordMockSaveDir(String(args.dir || "")) as unknown as T;
+  }
+
+  if (cmd === "remove_save_dir_history") {
+    const key = normalizeDirCompareKey(String(args.dir || ""));
+    const next = mockSaveDirHistory.filter((d) => normalizeDirCompareKey(d) !== key);
+    mockSaveDirHistory.splice(0, mockSaveDirHistory.length, ...next);
+    return [...mockSaveDirHistory] as unknown as T;
   }
 
   if (cmd === "pick_folder") {
@@ -683,6 +737,8 @@ interface AppState {
   networkSettings: NetworkSettings;
   agentPolicy: AgentAccessPolicy;
   auditLogs: AuditLogEntry[];
+  lastSaveDir: string | null;
+  saveDirHistory: string[];
 
   // Actions
   setActiveView: (view: ActiveView) => void;
@@ -718,6 +774,7 @@ interface AppState {
   pauseDownload: (id: string) => Promise<void>;
   pauseAllDownloads: () => Promise<void>;
   resumeDownload: (id: string) => Promise<void>;
+  redownloadItem: (id: string) => Promise<void>;
   bulkResume: (ids: string[]) => Promise<void>;
   bulkPause: (ids: string[]) => Promise<void>;
   bulkDelete: (ids: string[], deleteFile?: boolean) => Promise<void>;
@@ -735,6 +792,10 @@ interface AppState {
   checkAppUpdate: (feedUrl?: string) => Promise<UpdateCheckResult>;
   setGlobalSpeedLimit: (kbps: number) => Promise<void>;
   getDefaultDownloadDir: () => Promise<string>;
+  getOsDefaultDownloadDir: () => Promise<string>;
+  loadSaveDirHistory: () => Promise<string[]>;
+  rememberSaveDir: (dir: string) => Promise<void>;
+  removeSaveDirFromHistory: (dir: string) => Promise<void>;
   pickFolder: (initialDir?: string) => Promise<string | null>;
   pickTorrentFile: () => Promise<string | null>;
   popPendingDownloadPrompt: () => Promise<PendingDownloadPrompt | null>;
@@ -812,6 +873,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     max_requests_per_minute: 30,
   },
   auditLogs: [],
+  lastSaveDir: null,
+  saveDirHistory: [],
 
   setActiveView: (activeView) => set({ activeView }),
   setViewMode: (viewMode) => set({ viewMode }),
@@ -943,6 +1006,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addDownload: async (params) => {
     const id = await tauriInvoke<string>("add_download", { args: params });
+    if (params.save_dir?.trim()) {
+      await get().rememberSaveDir(params.save_dir.trim());
+    } else {
+      await get().loadSaveDirHistory();
+    }
     await get().loadDownloads();
     return id;
   },
@@ -959,6 +1027,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   resumeDownload: async (id) => {
     await tauriInvoke("resume_download", { id });
+    await get().loadDownloads();
+  },
+
+  redownloadItem: async (id) => {
+    await tauriInvoke("redownload_download", { id });
     await get().loadDownloads();
   },
 
@@ -1020,17 +1093,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadSettingsAndLogs: async () => {
     try {
-      const [net, policy, logs, cats] = await Promise.all([
+      const [net, policy, logs, cats, defDir, history] = await Promise.all([
         tauriInvoke<NetworkSettings>("settings_get"),
         tauriInvoke<AgentAccessPolicy>("agent_access_get"),
         tauriInvoke<AuditLogEntry[]>("get_audit_logs", { limit: 100 }),
         tauriInvoke<CategoryRecord[]>("category_list").catch(() => []),
+        tauriInvoke<string>("get_default_download_dir").catch(() => "E:/Project/idm/downloads"),
+        tauriInvoke<string[]>("get_save_dir_history").catch(() => []),
       ]);
       set({
         networkSettings: net,
         agentPolicy: policy,
         auditLogs: Array.isArray(logs) ? logs : [],
         categories: Array.isArray(cats) ? cats : [],
+        lastSaveDir: defDir || null,
+        saveDirHistory: Array.isArray(history) ? history : [],
       });
     } catch (e) {
       console.error("Failed loading settings/logs:", e);
@@ -1093,9 +1170,58 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   getDefaultDownloadDir: async () => {
     try {
-      return await tauriInvoke<string>("get_default_download_dir");
+      const dir = await tauriInvoke<string>("get_default_download_dir");
+      if (dir) set({ lastSaveDir: dir });
+      return dir;
+    } catch {
+      return get().lastSaveDir || "E:/Project/idm/downloads";
+    }
+  },
+
+  getOsDefaultDownloadDir: async () => {
+    try {
+      return await tauriInvoke<string>("get_os_download_dir");
     } catch {
       return "E:/Project/idm/downloads";
+    }
+  },
+
+  loadSaveDirHistory: async () => {
+    try {
+      const history = await tauriInvoke<string[]>("get_save_dir_history");
+      const list = Array.isArray(history) ? history : [];
+      set((s) => ({
+        saveDirHistory: list,
+        lastSaveDir: list[0] || s.lastSaveDir,
+      }));
+      return list;
+    } catch {
+      return get().saveDirHistory;
+    }
+  },
+
+  rememberSaveDir: async (dir: string) => {
+    const clean = dir.trim();
+    if (!clean) return;
+    try {
+      const history = await tauriInvoke<string[]>("record_save_dir", { dir: clean });
+      set({
+        lastSaveDir: clean,
+        saveDirHistory: Array.isArray(history) ? history : [clean],
+      });
+    } catch {
+      set({ lastSaveDir: clean });
+    }
+  },
+
+  removeSaveDirFromHistory: async (dir: string) => {
+    try {
+      const history = await tauriInvoke<string[]>("remove_save_dir_history", { dir });
+      set({
+        saveDirHistory: Array.isArray(history) ? history : [],
+      });
+    } catch {
+      // Ignore removal error
     }
   },
 
@@ -1196,12 +1322,18 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addBatch: async (args) => {
     const ids = await tauriInvoke<string[]>("add_batch", { args });
+    if (args.save_dir?.trim()) {
+      await get().rememberSaveDir(args.save_dir.trim());
+    }
     await get().loadDownloads();
     return ids;
   },
 
   addFromPattern: async (args) => {
     const ids = await tauriInvoke<string[]>("add_from_pattern", { args });
+    if (args.save_dir?.trim()) {
+      await get().rememberSaveDir(args.save_dir.trim());
+    }
     await get().loadDownloads();
     return ids;
   },
@@ -1212,6 +1344,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   mediaDownload: async (args) => {
     const id = await tauriInvoke<string>("media_download", { args });
+    if (args.save_dir?.trim()) {
+      await get().rememberSaveDir(args.save_dir.trim());
+    }
     await get().loadDownloads();
     return id;
   },
@@ -1234,6 +1369,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   importDownloadsList: async (format, content, saveDir, startNow = false) => {
     const ids = await tauriInvoke<string[]>("import_list", { format, content, saveDir, startNow });
+    if (saveDir?.trim()) {
+      await get().rememberSaveDir(saveDir.trim());
+    }
     await get().loadDownloads();
     return ids;
   },

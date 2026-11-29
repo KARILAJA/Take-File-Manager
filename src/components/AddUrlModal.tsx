@@ -5,13 +5,13 @@ import {
   CheckCircle,
   AlertTriangle,
   Download,
-  Folder,
   FileUp,
   Clipboard,
   Trash2,
   Film,
 } from "lucide-react";
 import { useAppStore, ProbeResult, MediaProbeResult } from "../store";
+import { SaveDirPicker } from "./SaveDirPicker";
 import { formatBytes } from "../utils/format";
 import { prepareVideoFormatOptions, prepareAudioFormatOptions } from "../utils/mediaFormats";
 
@@ -35,7 +35,7 @@ export const AddUrlModal: React.FC = () => {
     mediaProbe,
     addDownload,
     getDefaultDownloadDir,
-    pickFolder,
+    lastSaveDir,
     pickTorrentFile,
     t,
   } = useAppStore();
@@ -59,7 +59,14 @@ export const AddUrlModal: React.FC = () => {
     if (pendingPrompt) {
       setUrl(pendingPrompt.url);
       setFileName(pendingPrompt.file_name || "");
-      setSaveDir(pendingPrompt.save_dir || "");
+      const initialDir = pendingPrompt.save_dir || lastSaveDir || "";
+      if (initialDir) {
+        setSaveDir(initialDir);
+      } else {
+        getDefaultDownloadDir().then((dir) => {
+          if (dir) setSaveDir(dir);
+        });
+      }
       setSegments(pendingPrompt.segments_cfg || 8);
       setHeaders(pendingPrompt.headers || []);
       setProbeResult(null);
@@ -98,11 +105,15 @@ export const AddUrlModal: React.FC = () => {
           .finally(() => setProbing(false));
       }
     } else if (!saveDir) {
-      getDefaultDownloadDir().then((dir) => {
-        if (dir) setSaveDir(dir);
-      });
+      if (lastSaveDir) {
+        setSaveDir(lastSaveDir);
+      } else {
+        getDefaultDownloadDir().then((dir) => {
+          if (dir) setSaveDir(dir);
+        });
+      }
     }
-  }, [isAddModalOpen, pendingPrompt]);
+  }, [isAddModalOpen, pendingPrompt, lastSaveDir]);
 
   if (!isAddModalOpen) return null;
 
@@ -129,13 +140,6 @@ export const AddUrlModal: React.FC = () => {
       }
     } catch {
       // Clipboard API unavailable in headless env
-    }
-  };
-
-  const handleBrowseFolder = async () => {
-    const chosen = await pickFolder(saveDir || undefined);
-    if (chosen) {
-      setSaveDir(chosen);
     }
   };
 
@@ -430,22 +434,7 @@ export const AddUrlModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div className="sm:col-span-2">
               <label className="block text-tg-ink font-medium mb-1">{t("dialog_save_dir")}</label>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={saveDir}
-                  onChange={(e) => setSaveDir(e.target.value)}
-                  className="flex-1 rounded-lg border border-tg-outline/40 bg-tg-lowest px-3 py-1.5 text-xs text-tg-ink font-mono focus:border-tg-primary focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleBrowseFolder}
-                  title="Pilih Folder Simpan"
-                  className="rounded-lg border border-tg-outline/40 bg-tg-high px-2.5 py-1.5 text-tg-ink hover:bg-tg-highest"
-                >
-                  <Folder className="h-4 w-4 text-tg-tertiary" />
-                </button>
-              </div>
+              <SaveDirPicker value={saveDir} onChange={setSaveDir} />
             </div>
             <div>
               <label className="block text-tg-ink font-medium mb-1">Antrean</label>

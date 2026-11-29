@@ -17,6 +17,8 @@
   "downloading": "Sedang Mengunduh",
   "completed": "Selesai",
   "paused_failed": "Dijeda / Gagal",
+  "missing": "File Hilang",
+  "redownload": "Unduh Ulang",
   "grabber_projects": "Proyek Grabber",
   "queues_scheduler": "Antrean & Penjadwal",
   "categories": "Kategori",

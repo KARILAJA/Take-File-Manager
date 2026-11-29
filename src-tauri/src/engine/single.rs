@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, IF_RANGE, RANGE};
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, CONTENT_RANGE, IF_RANGE, RANGE,
+};
 use reqwest::{Client, StatusCode};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -150,14 +152,15 @@ impl SingleStreamDownloader {
                 req_headers.insert(name, val);
             }
         }
+        req_headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
 
         if resume {
             let range_val = format!("bytes={}-", downloaded_bytes);
             if let Ok(hv) = HeaderValue::from_str(&range_val) {
                 req_headers.insert(RANGE, hv);
             }
-            if let Some(ref etag) = self.etag {
-                if let Ok(hv) = HeaderValue::from_str(etag) {
+            if let Some(if_range) = super::probe::format_if_range_value(self.etag.as_deref(), None) {
+                if let Ok(hv) = HeaderValue::from_str(&if_range) {
                     req_headers.insert(IF_RANGE, hv);
                 }
             }
@@ -172,7 +175,25 @@ impl SingleStreamDownloader {
 
         let status = response.status();
 
-        let (mut file, mut current_written) = if resume && status == StatusCode::PARTIAL_CONTENT {
+        if resume && status == StatusCode::RANGE_NOT_SATISFIABLE {
+            let _ = std::fs::remove_file(part_path);
+            return Err(anyhow!("Server returned HTTP 416 Range Not Satisfiable"));
+        }
+        if !status.is_success() {
+            return Err(anyhow!("HTTP error {}", status));
+        }
+
+        let content_range_start = response
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(super::probe::parse_content_range_start);
+
+        let range_matches_resume = resume
+            && status == StatusCode::PARTIAL_CONTENT
+            && content_range_start.map(|s| s == downloaded_bytes).unwrap_or(true);
+
+        let (mut file, mut current_written) = if range_matches_resume {
             let mut f = OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -182,7 +203,7 @@ impl SingleStreamDownloader {
             f.seek(SeekFrom::End(0))?;
             (f, downloaded_bytes)
         } else {
-            // Server ignored range or fresh download
+            // Server returned 200 OK (ignored Range) or mismatch: start fresh from byte 0
             let f = OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -237,6 +258,16 @@ impl SingleStreamDownloader {
         }
 
         file.flush()?;
+
+        if let Some(expected) = self.total_bytes {
+            if expected > 0 && current_written != expected {
+                return Err(anyhow!(
+                    "Incomplete download stream: received {} of {} bytes",
+                    current_written,
+                    expected
+                ));
+            }
+        }
 
         // Send final 100% progress
         on_progress(ProgressUpdate {

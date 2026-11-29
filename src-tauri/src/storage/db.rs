@@ -705,6 +705,93 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+const LAST_SAVE_DIR_KEY: &str = "last_save_dir";
+const SAVE_DIR_HISTORY_KEY: &str = "save_dir_history";
+const MAX_SAVE_DIR_HISTORY: usize = 12;
+
+fn normalize_dir_key(dir: &str) -> String {
+    let trimmed = dir.trim();
+    let no_trail = if trimmed.len() > 3 {
+        trimmed.trim_end_matches(['\\', '/'])
+    } else {
+        trimmed
+    };
+    if cfg!(windows) {
+        no_trail.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        no_trail.to_string()
+    }
+}
+
+pub fn get_last_save_dir(conn: &Connection) -> Option<String> {
+    get_setting(conn, LAST_SAVE_DIR_KEY)
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn list_save_dir_history(conn: &Connection) -> Vec<String> {
+    let raw = match get_setting(conn, SAVE_DIR_HISTORY_KEY) {
+        Ok(Some(v)) => v,
+        _ => return Vec::new(),
+    };
+    let parsed: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in parsed {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(normalize_dir_key(trimmed)) {
+            out.push(trimmed.to_string());
+        }
+        if out.len() >= MAX_SAVE_DIR_HISTORY {
+            break;
+        }
+    }
+    out
+}
+
+pub fn record_save_dir(conn: &Connection, dir: &str) -> Result<Vec<String>> {
+    let clean = dir.trim();
+    if clean.is_empty() {
+        return Ok(list_save_dir_history(conn));
+    }
+
+    set_setting(conn, LAST_SAVE_DIR_KEY, clean)?;
+
+    let key = normalize_dir_key(clean);
+    let mut history = Vec::with_capacity(MAX_SAVE_DIR_HISTORY);
+    history.push(clean.to_string());
+    for existing in list_save_dir_history(conn) {
+        if normalize_dir_key(&existing) != key {
+            history.push(existing);
+        }
+        if history.len() >= MAX_SAVE_DIR_HISTORY {
+            break;
+        }
+    }
+
+    let json = serde_json::to_string(&history)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    set_setting(conn, SAVE_DIR_HISTORY_KEY, &json)?;
+    Ok(history)
+}
+
+pub fn remove_save_dir_history_entry(conn: &Connection, dir: &str) -> Result<Vec<String>> {
+    let target_key = normalize_dir_key(dir);
+    let history: Vec<String> = list_save_dir_history(conn)
+        .into_iter()
+        .filter(|entry| normalize_dir_key(entry) != target_key)
+        .collect();
+    let json = serde_json::to_string(&history)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    set_setting(conn, SAVE_DIR_HISTORY_KEY, &json)?;
+    Ok(history)
+}
+
 pub fn list_logs(conn: &Connection, limit: usize) -> Result<Vec<LogRecord>> {
     let mut stmt = conn.prepare(
         "SELECT id, ts, level, download_id, message FROM logs ORDER BY id DESC LIMIT ?1",
@@ -741,6 +828,26 @@ mod tests {
 
         assert!(tables.contains(&"downloads".to_string()));
         assert!(tables.contains(&"segments".to_string()));
+    }
+
+    #[test]
+    fn test_save_dir_history_persistence_and_dedup() {
+        let conn = init_in_memory().unwrap();
+        assert_eq!(get_last_save_dir(&conn), None);
+        assert!(list_save_dir_history(&conn).is_empty());
+
+        let h1 = record_save_dir(&conn, r"D:\Games\Mods").unwrap();
+        assert_eq!(h1, vec![r"D:\Games\Mods"]);
+        assert_eq!(get_last_save_dir(&conn).as_deref(), Some(r"D:\Games\Mods"));
+
+        record_save_dir(&conn, r"D:\Videos").unwrap();
+        // Recording an equivalent path moves it to top without duplicating
+        let h2 = record_save_dir(&conn, r"d:/games/mods/").unwrap();
+        assert_eq!(h2, vec![r"d:/games/mods/", r"D:\Videos"]);
+        assert_eq!(get_last_save_dir(&conn).as_deref(), Some(r"d:/games/mods/"));
+
+        let h3 = remove_save_dir_history_entry(&conn, r"D:\Games\Mods").unwrap();
+        assert_eq!(h3, vec![r"D:\Videos"]);
     }
 
     #[test]

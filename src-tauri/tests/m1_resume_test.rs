@@ -16,7 +16,7 @@ async fn test_m1_probe_100mb() {
     assert!(probe.resumable, "Server must support Range requests");
     assert_eq!(probe.total_bytes, Some(100 * 1024 * 1024));
     assert_eq!(probe.file_name, "turboget_100mb.bin");
-    assert_eq!(probe.etag, Some("turboget-test-etag-v1".to_string()));
+    assert_eq!(probe.etag, Some("\"turboget-test-etag-v1\"".to_string()));
 
     srv.shutdown.store(true, Ordering::Relaxed);
 }

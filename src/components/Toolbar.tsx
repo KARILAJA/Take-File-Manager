@@ -146,7 +146,7 @@ export const Toolbar: React.FC = () => {
             </span>
           </button>
           <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-tg-high text-tg-primary font-mono text-[10px] font-semibold">
-            v0.1.0 PRO
+            v0.2.0 PRO
           </span>
 
           <nav className="hidden md:flex items-center gap-1 ml-3">

@@ -321,6 +321,7 @@ impl DownloadManager {
         {
             let conn = self.db_conn.lock().await;
             insert_download(&conn, &record)?;
+            let _ = crate::storage::db::record_save_dir(&conn, &record.save_dir);
         }
 
         if req.start_now {
@@ -374,6 +375,30 @@ impl DownloadManager {
             start_now: req.start_now,
         })
         .await
+    }
+
+    /// Returns the last user-chosen save directory if recorded, or the OS Downloads folder.
+    pub async fn get_effective_default_save_dir(&self) -> PathBuf {
+        let conn = self.db_conn.lock().await;
+        if let Some(last) = crate::storage::db::get_last_save_dir(&conn) {
+            return PathBuf::from(last);
+        }
+        crate::commands::default_download_dir()
+    }
+
+    pub async fn get_save_dir_history(&self) -> Vec<String> {
+        let conn = self.db_conn.lock().await;
+        crate::storage::db::list_save_dir_history(&conn)
+    }
+
+    pub async fn record_save_dir(&self, dir: &str) -> Vec<String> {
+        let conn = self.db_conn.lock().await;
+        crate::storage::db::record_save_dir(&conn, dir).unwrap_or_default()
+    }
+
+    pub async fn remove_save_dir_history(&self, dir: &str) -> Vec<String> {
+        let conn = self.db_conn.lock().await;
+        crate::storage::db::remove_save_dir_history_entry(&conn, dir).unwrap_or_default()
     }
 
     /// Start a specific queue, launching pending downloads up to max_concurrent
@@ -430,6 +455,39 @@ impl DownloadManager {
             }
         }
         Ok(())
+    }
+
+    /// Reset a completed/missing/failed download entry cleanly and download it again.
+    pub async fn redownload(&self, id: &str) -> Result<()> {
+        let _ = self.cancel(id, false).await;
+
+        let record = {
+            let conn = self.db_conn.lock().await;
+            let rec = get_download(&conn, id)?
+                .ok_or_else(|| anyhow!("Download {} not found", id))?;
+
+            let part_path = PathBuf::from(&rec.save_dir).join(format!("{}.part", rec.file_name));
+            if part_path.exists() {
+                let _ = std::fs::remove_file(&part_path);
+            }
+
+            conn.execute("DELETE FROM segments WHERE download_id = ?1", rusqlite::params![id])?;
+            conn.execute(
+                "UPDATE downloads
+                 SET status = 'queued',
+                     downloaded = 0,
+                     error = NULL,
+                     completed_at = NULL,
+                     checksum_kind = NULL,
+                     checksum_value = NULL
+                 WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            rec
+        };
+
+        let _ = record;
+        self.start(id).await
     }
 
     /// Start or resume an individual download
@@ -554,6 +612,16 @@ impl DownloadManager {
             }
         };
 
+        let mut saved_segments = saved_segments;
+        // Invalidate saved resume state and stale `.part` file if remote file identity or size changed
+        let stale_resume = !saved_segments.is_empty()
+            && (probe.total_bytes != record.total_bytes
+                || !probe.resumable
+                || (record.etag.is_some() && probe.etag != record.etag));
+        if stale_resume {
+            saved_segments.clear();
+        }
+
         // Update metadata in DB
         {
             let conn = self.db_conn.lock().await;
@@ -574,6 +642,16 @@ impl DownloadManager {
 
         // 2. Setup Downloader (MultiSegment HTTP vs FTP) with rate limiter
         let save_dir = PathBuf::from(&record.save_dir);
+        if (stale_resume || (saved_segments.is_empty() && record.downloaded == 0))
+            && !is_media_pipeline
+            && !is_torrent
+            && !is_ftp
+        {
+            let stale_part = save_dir.join(format!("{}.part", probe.file_name));
+            if stale_part.exists() {
+                let _ = std::fs::remove_file(&stale_part);
+            }
+        }
         let global_lim = self.global_limiter.limit().await;
         let effective_limit = match (record.speed_limit, global_lim) {
             (Some(dl), 0) => Some(dl),

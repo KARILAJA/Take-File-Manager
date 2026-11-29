@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use crate::commands::default_download_dir;
 use crate::engine::probe::{probe_url, ProbeInfo};
 use crate::manager::agent_policy::{
     load_agent_policy, resolve_and_validate_agent_dir, sanitize_untrusted_text, validate_agent_url,
@@ -291,7 +290,10 @@ pub async fn add_download_handler(
     )
     .await?;
 
-    let save_dir = validated_dir.unwrap_or_else(default_download_dir);
+    let save_dir = match validated_dir {
+        Some(dir) => dir,
+        None => state.manager.get_effective_default_save_dir().await,
+    };
 
     let headers = build_headers(
         body.cookies.as_deref(),
@@ -644,7 +646,10 @@ pub async fn media_download_handler(
     )
     .await?;
 
-    let save_dir = validated_dir.unwrap_or_else(default_download_dir);
+    let save_dir = match validated_dir {
+        Some(dir) => dir,
+        None => state.manager.get_effective_default_save_dir().await,
+    };
 
     let headers = build_headers(
         body.cookies.as_deref(),

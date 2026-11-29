@@ -4,6 +4,7 @@ import {
   ArrowDownCircle,
   CheckCircle,
   PauseCircle,
+  FileWarning,
   Clock,
   Archive,
   FileText,
@@ -24,7 +25,14 @@ export const Sidebar: React.FC = () => {
   const countByStatus = (status: string) => downloads.filter((d) => d.status === status).length;
   const countByCategory = (cat: string) => downloads.filter((d) => d.category === cat).length;
 
-  const unfinishedCount = downloads.filter((d) => d.status !== "completed").length;
+  const isMissingItem = (d: { status: string; file_missing?: boolean }) =>
+    (d.status === "completed" && Boolean(d.file_missing)) || d.status === "missing";
+
+  const missingCount = downloads.filter(isMissingItem).length;
+  const completedCount = downloads.filter((d) => d.status === "completed" && !d.file_missing).length;
+  const unfinishedCount = downloads.filter(
+    (d) => d.status !== "completed" && d.status !== "missing"
+  ).length;
 
   const statusItems = [
     { id: "all", label: t("all_downloads"), icon: Layers, count: downloads.length },
@@ -35,13 +43,14 @@ export const Sidebar: React.FC = () => {
       count: countByStatus("downloading") + countByStatus("probing"),
     },
     { id: "unfinished", label: t("unfinished"), icon: Clock, count: unfinishedCount },
-    { id: "completed", label: t("completed"), icon: CheckCircle, count: countByStatus("completed") },
+    { id: "completed", label: t("completed"), icon: CheckCircle, count: completedCount },
     {
       id: "paused",
       label: t("paused_failed"),
       icon: PauseCircle,
       count: countByStatus("paused") + countByStatus("failed") + countByStatus("waiting_refresh"),
     },
+    { id: "missing", label: t("missing"), icon: FileWarning, count: missingCount },
   ];
 
   const categoryItems = [
@@ -177,7 +186,7 @@ export const Sidebar: React.FC = () => {
 
       <div className="mt-4 pt-2 border-t border-tg-outline/30 px-1 text-[10px] text-tg-muted flex justify-between items-center">
         <span className="truncate font-medium">Take File Manager</span>
-        <span className="font-mono text-tg-secondary font-semibold">v0.1.0</span>
+        <span className="font-mono text-tg-secondary font-semibold">v0.2.0</span>
       </div>
     </aside>
   );
