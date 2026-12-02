@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 
 use crate::system::native_host::{
     auto_register_native_host, extract_matching_ids_from_preferences_json, resolve_extension_dir,
+    FIREFOX_TFM_EXTENSION_ID,
 };
+
+pub const FIREFOX_AMO_URL: &str = "https://addons.mozilla.org/en-US/firefox/addon/take-file-manager/";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserIntegrationInfo {
@@ -124,6 +127,41 @@ fn check_extension_in_user_data(roots: &[PathBuf]) -> bool {
                 let pref = prof_dir.join(fname);
                 if let Ok(raw) = std::fs::read_to_string(&pref) {
                     if !extract_matching_ids_from_preferences_json(&raw).is_empty() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn is_firefox_extension_installed(app_data: &str) -> bool {
+    if app_data.is_empty() {
+        return false;
+    }
+    let profiles_dir = Path::new(app_data).join("Mozilla").join("Firefox").join("Profiles");
+    let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+        return false;
+    };
+    let xpi_name = format!("{}.xpi", FIREFOX_TFM_EXTENSION_ID);
+    for entry in entries.flatten() {
+        let prof_dir = entry.path();
+        if !prof_dir.is_dir() {
+            continue;
+        }
+        if prof_dir.join("extensions").join(&xpi_name).exists() {
+            return true;
+        }
+        let ext_json = prof_dir.join("extensions.json");
+        if let Ok(raw) = std::fs::read_to_string(ext_json) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(addons) = val.get("addons").and_then(|v| v.as_array()) {
+                    let found = addons.iter().any(|a| {
+                        a.get("id").and_then(|v| v.as_str()) == Some(FIREFOX_TFM_EXTENSION_ID)
+                            && a.get("active").and_then(|v| v.as_bool()).unwrap_or(true)
+                    });
+                    if found {
                         return true;
                     }
                 }
@@ -284,6 +322,7 @@ pub fn detect_browsers() -> Vec<BrowserIntegrationInfo> {
         ],
         "firefox.exe",
     );
+    let firefox_ext = is_firefox_extension_installed(&app_data);
 
     vec![
         BrowserIntegrationInfo {
@@ -343,12 +382,16 @@ pub fn detect_browsers() -> Vec<BrowserIntegrationInfo> {
             installed: firefox_exe.is_some(),
             running: is_process_running("firefox.exe"),
             executable_path: firefox_exe.map(|p| p.to_string_lossy().to_string()),
-            extension_installed: false,
+            extension_installed: firefox_ext,
             supports_developer_mode: false,
             supports_cli_autoload: false,
-            coming_soon: true,
-            status_label: "Soon on Store Addon".to_string(),
-            extensions_url: "about:addons".to_string(),
+            coming_soon: false,
+            status_label: if firefox_ext {
+                "Terpasang".to_string()
+            } else {
+                "Tersedia di Firefox Store".to_string()
+            },
+            extensions_url: FIREFOX_AMO_URL.to_string(),
         },
     ]
 }
@@ -359,21 +402,61 @@ pub fn integrate_browser(
     relaunch: bool,
 ) -> Result<BrowserIntegrateResult, String> {
     let target_id = browser_id.trim().to_ascii_lowercase();
-    if target_id == "firefox" {
-        return Err("Mozilla Firefox ditunda sementara: Soon on Store Addon.".to_string());
-    }
-
     auto_register_native_host(app_dir);
-
-    let ext_dir = resolve_extension_dir()
-        .ok_or_else(|| "Folder ekstensi (extension/manifest.json) tidak ditemukan.".to_string())?;
-    let ext_dir_str = ext_dir.to_string_lossy().to_string();
 
     let browsers = detect_browsers();
     let info = browsers
         .into_iter()
         .find(|b| b.id == target_id)
         .ok_or_else(|| format!("Browser '{}' tidak dikenali.", browser_id))?;
+
+    if target_id == "firefox" {
+        let mut launched = false;
+        if let Some(ref exe) = info.executable_path {
+            if std::process::Command::new(exe)
+                .arg(FIREFOX_AMO_URL)
+                .spawn()
+                .is_ok()
+            {
+                launched = true;
+            }
+        }
+        #[cfg(windows)]
+        if !launched {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if std::process::Command::new("cmd")
+                .raw_arg(format!("/c start \"\" \"{}\"", FIREFOX_AMO_URL))
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .is_ok()
+            {
+                launched = true;
+            }
+        }
+
+        let ext_dir_str = resolve_extension_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        return Ok(BrowserIntegrateResult {
+            browser_id: info.id,
+            browser_name: info.name,
+            extension_dir: ext_dir_str,
+            extensions_url: FIREFOX_AMO_URL.to_string(),
+            launched,
+            auto_loaded: false,
+            needs_relaunch: false,
+            message: format!(
+                "Halaman Add-on resmi Mozilla Firefox dibuka ({}) & Native Messaging Host Firefox otomatis terdaftar. Klik 'Add to Firefox' untuk memasang ekstensi.",
+                FIREFOX_AMO_URL
+            ),
+        });
+    }
+
+    let ext_dir = resolve_extension_dir()
+        .ok_or_else(|| "Folder ekstensi (extension/manifest.json) tidak ditemukan.".to_string())?;
+    let ext_dir_str = ext_dir.to_string_lossy().to_string();
 
     let mut launched = false;
     let mut auto_loaded = false;
@@ -480,12 +563,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_detect_browsers_contains_expected_entries_and_firefox_soon() {
+    fn test_detect_browsers_contains_expected_entries_and_firefox_store() {
         let list = detect_browsers();
         let ids: Vec<&str> = list.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, vec!["chrome", "edge", "opera", "firefox"]);
         let ff = list.iter().find(|b| b.id == "firefox").unwrap();
-        assert!(ff.coming_soon);
-        assert_eq!(ff.status_label, "Soon on Store Addon");
+        assert!(!ff.coming_soon);
+        assert_eq!(ff.extensions_url, FIREFOX_AMO_URL);
+        assert!(
+            ff.status_label == "Tersedia di Firefox Store" || ff.status_label == "Terpasang"
+        );
     }
 }

@@ -342,22 +342,39 @@ impl DownloadManager {
             req.format_id.as_deref(),
             req.audio_only,
         );
-        let ext = if req.audio_only { "mp3" } else { "mp4" };
+        let has_audio_ext = |name: &str| -> bool {
+            let low = name.trim().to_ascii_lowercase();
+            [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wav"]
+                .iter()
+                .any(|e| low.ends_with(e))
+        };
+        let is_audio_req = req.audio_only
+            || req.file_name.as_deref().is_some_and(has_audio_ext);
+        let default_ext = if req.audio_only { "mp3" } else { "mp4" };
         let display_name = req
             .file_name
             .map(|n| {
                 let trimmed = n.trim().to_string();
                 if trimmed.is_empty() {
-                    format!("video.{}", ext)
-                } else if trimmed.to_ascii_lowercase().ends_with(&format!(".{}", ext)) {
-                    trimmed
+                    format!("video.{}", default_ext)
                 } else {
-                    format!("{}.{}", crate::engine::filename::sanitize_filename(&trimmed), ext)
+                    let low = trimmed.to_ascii_lowercase();
+                    if low.ends_with(&format!(".{}", default_ext))
+                        || (!req.audio_only && has_audio_ext(&low))
+                    {
+                        trimmed
+                    } else {
+                        format!(
+                            "{}.{}",
+                            crate::engine::filename::sanitize_filename(&trimmed),
+                            default_ext
+                        )
+                    }
                 }
             })
-            .unwrap_or_else(|| format!("video.{}", ext));
+            .unwrap_or_else(|| format!("video.{}", default_ext));
 
-        let category_id = Some(if req.audio_only {
+        let category_id = Some(if is_audio_req {
             "music".to_string()
         } else {
             "video".to_string()
@@ -1169,6 +1186,17 @@ impl DownloadManager {
         }
     }
 
+    pub fn wake_ui(&self) {
+        let waker = self
+            .ui_waker
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(waker) = waker {
+            waker();
+        }
+    }
+
     pub fn set_completion_notifier(&self, notifier: CompletionNotifier) {
         if let Ok(mut guard) = self.completion_notifier.lock() {
             *guard = Some(notifier);
@@ -1224,11 +1252,7 @@ impl DownloadManager {
             }
             guard.push(prompt);
         }
-        if let Ok(guard) = self.ui_waker.lock() {
-            if let Some(ref waker) = *guard {
-                waker();
-            }
-        }
+        self.wake_ui();
     }
 
     pub fn pop_pending_prompt(&self) -> Option<PendingDownloadPrompt> {

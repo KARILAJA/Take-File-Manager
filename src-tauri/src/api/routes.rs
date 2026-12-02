@@ -716,6 +716,11 @@ pub async fn media_download_handler(
         }),
     ))
 }
+
+pub async fn show_window_handler(State(state): State<ApiState>) -> StatusCode {
+    state.manager.wake_ui();
+    StatusCode::OK
+}
 async fn handle_ws(mut socket: WebSocket, state: ApiState) {
     let mut rx = state.events_tx.subscribe();
     while let Ok(ev) = rx.recv().await {

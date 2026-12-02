@@ -1,6 +1,6 @@
 [package]
 name = "turboget-cli"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "TurboGet CLI and MCP Server for AI agents and scripting"
 

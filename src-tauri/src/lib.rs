@@ -25,7 +25,50 @@ fn bring_main_window_to_front(app: &tauri::AppHandle) {
     }
 }
 
-fn try_forward_url_to_running_instance(api_json_path: &std::path::Path, target_url: &str) -> bool {
+struct SingleInstanceGuard {
+    #[cfg(windows)]
+    handle_raw: isize,
+    #[cfg(not(windows))]
+    _lock_path: std::path::PathBuf,
+}
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        unsafe {
+            let _ = CloseHandle(HANDLE(self.handle_raw as *mut std::ffi::c_void));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn try_acquire_named_mutex(name: &str) -> Option<SingleInstanceGuard> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(wide.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            return None;
+        }
+        Some(SingleInstanceGuard {
+            handle_raw: handle.0 as isize,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+fn try_acquire_named_mutex(_name: &str) -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard {
+        _lock_path: std::path::PathBuf::new(),
+    })
+}
+
+fn send_local_api_post(api_json_path: &std::path::Path, endpoint: &str, body: &str) -> bool {
     let content = match std::fs::read_to_string(api_json_path) {
         Ok(c) => c,
         Err(_) => return false,
@@ -45,13 +88,9 @@ fn try_forward_url_to_running_instance(api_json_path: &std::path::Path, target_u
         Ok(s) => s,
         Err(_) => return false,
     };
-    let body = serde_json::json!({
-        "url": target_url,
-        "prompt_user": true
-    })
-    .to_string();
     let req = format!(
-        "POST /v1/downloads HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        endpoint,
         info.port,
         info.token,
         body.len(),
@@ -65,6 +104,19 @@ fn try_forward_url_to_running_instance(api_json_path: &std::path::Path, target_u
     let n = stream.read(&mut resp).unwrap_or(0);
     let head = String::from_utf8_lossy(&resp[..n]);
     head.contains("202") || head.contains("201") || head.contains("200")
+}
+
+fn try_forward_url_to_running_instance(api_json_path: &std::path::Path, target_url: &str) -> bool {
+    let body = serde_json::json!({
+        "url": target_url,
+        "prompt_user": true
+    })
+    .to_string();
+    send_local_api_post(api_json_path, "/v1/downloads", &body)
+}
+
+fn try_wake_running_instance(api_json_path: &std::path::Path) -> bool {
+    send_local_api_post(api_json_path, "/v1/window/show", "{}")
 }
 
 pub fn run() {
@@ -89,6 +141,29 @@ pub fn run() {
                 || l.starts_with("ftp://")
                 || l.ends_with(".torrent")
         });
+
+    let _single_instance_guard = match try_acquire_named_mutex("Local\\TakeFileManager_SingleInstance_v1") {
+        Some(guard) => Some(guard),
+        None => {
+            // Another instance is already running (e.g. in System Tray): hand off URL or show window, then exit cleanly.
+            if let Some(ref url) = launch_arg_url {
+                for _ in 0..15 {
+                    if try_forward_url_to_running_instance(&api_json_path, url) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            } else if !start_minimized {
+                for _ in 0..15 {
+                    if try_wake_running_instance(&api_json_path) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            }
+            return;
+        }
+    };
 
     if let Some(ref url) = launch_arg_url {
         if try_forward_url_to_running_instance(&api_json_path, url) {
@@ -131,12 +206,16 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "tray_quit", "Keluar Take File Manager", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
+            let quit_api_path = api_json_path.clone();
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
                 .tooltip("Take File Manager (Berjalan di Latar Belakang)")
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
                     "tray_show" => bring_main_window_to_front(app),
-                    "tray_quit" => app.exit(0),
+                    "tray_quit" => {
+                        let _ = std::fs::remove_file(&quit_api_path);
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -318,4 +397,32 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running TurboGet tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn test_single_instance_named_mutex_blocks_duplicate() {
+        let mutex_name = format!(
+            "Local\\TakeFileManager_SingleInstance_Test_{}",
+            std::process::id()
+        );
+        let first = super::try_acquire_named_mutex(&mutex_name);
+        assert!(first.is_some(), "first mutex acquisition should succeed");
+
+        let duplicate = super::try_acquire_named_mutex(&mutex_name);
+        assert!(
+            duplicate.is_none(),
+            "duplicate mutex acquisition while held should be blocked"
+        );
+
+        drop(first);
+
+        let reacquired = super::try_acquire_named_mutex(&mutex_name);
+        assert!(
+            reacquired.is_some(),
+            "mutex should be acquirable again after dropping the first guard"
+        );
+    }
 }

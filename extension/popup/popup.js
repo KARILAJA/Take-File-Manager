@@ -200,6 +200,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     seenAudio.add(aKey);
                     const opt = document.createElement("option");
                     opt.value = a.format_id;
+                    opt.dataset.audioExt = (a.ext || "m4a").toLowerCase();
                     const szText = a.filesize > 0 ? ` — ${a.is_filesize_estimated ? "~" : ""}${formatSize(a.filesize)}` : "";
                     opt.textContent = `Audio [${extUp}${codec ? ` • ${codec}` : ""}${kbps ? ` • ${kbps}k` : ""}]${szText}`;
                     select.appendChild(opt);
@@ -225,12 +226,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             const val = select.value;
             btn.textContent = "Mengirim...";
             btn.disabled = true;
+            const selectedOpt = select.options[select.selectedIndex];
+            const selectedAudioExt = selectedOpt?.dataset?.audioExt;
+            const formattedTitle =
+              resolvedTitle && selectedAudioExt ? `${resolvedTitle}.${selectedAudioExt}` : resolvedTitle;
             chrome.runtime.sendMessage(
               {
                 type: "send_media_download",
                 url: m.url,
                 referrer: tab.url,
-                fileName: resolvedTitle || undefined,
+                fileName: formattedTitle || undefined,
                 isPageVideo: Boolean(m.isPageVideo),
                 formatId: val !== "best" && val !== "audio_only" ? val : undefined,
                 audioOnly: val === "audio_only"

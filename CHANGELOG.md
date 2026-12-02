@@ -4,6 +4,27 @@ Semua perubahan penting pada **Take File Manager (TFM)** dicatat dalam berkas in
 
 ---
 
+## [0.3.0] - 2026-12-02
+
+### Ditambahkan
+- **Integrasi Add-on Resmi Mozilla Firefox:**
+  - Menghubungkan kartu **Mozilla Firefox** di menu Integrasi Browser langsung ke halaman resmi Mozilla Add-ons: https://addons.mozilla.org/en-US/firefox/addon/take-file-manager/ (menggantikan status *Soon on Store Addon*), dilengkapi deteksi otomatis ekstensi Firefox yang terpasang serta registrasi otomatis Native Messaging Host `com.turboget.host`.
+
+### Diperbaiki
+- **Perbaikan Gagal Download MP3 / Audio (`invalid utf-8 sequence`):**
+  - Mengatur `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, dan `--encoding utf-8` saat menjalankan `yt-dlp`, serta mengganti pembaca stdout/stderr `.lines()` di `ytdlp.rs` dengan decoder raw-byte yang mendukung UTF-8 maupun Windows-1252 agar nama file beraksen/Unicode (seperti `Maître Gims`) tidak gagal di akhir unduhan.
+  - Mempertahankan ekstensi & kategori **Musik** untuk opsi unduhan audio langsung (`.m4a`, `.webm`, `.mp3`, dll.).
+- **Perbaikan Pemilihan Folder Riwayat 1-Klik:**
+  - Memperbaiki dependency `useEffect` pada `AddUrlModal.tsx` agar memilih folder dari riwayat lokasi langsung memperbarui tujuan folder pada **klik pertama** tanpa tertimpa balik ke `pendingPrompt.save_dir`.
+- **Single Instance & Fokus Jendela dari Start Menu / Tray:**
+  - Menambahkan guard mutex Windows bernama `Local\TakeFileManager_SingleInstance_v1` di `lib.rs` agar membuka shortcut Start Menu saat aplikasi sudah berjalan di System Tray tidak lagi memunculkan proses atau ikon tray ganda.
+  - Menambahkan endpoint Local API `POST /v1/window/show` (`routes.rs`, `server.rs`) dan `DownloadManager::wake_ui()` (`manager/mod.rs`) sehingga instance kedua membangunkan serta menampilkan jendela aplikasi yang sudah berjalan ke depan lalu keluar dengan bersih.
+
+### Diubah
+- Memperbarui versi aplikasi desktop, installer MSI & NSIS, CLI, Native Messaging Host, serta ekstensi browser (Chrome/Edge/Opera & Firefox) ke **`0.3.0`**.
+
+---
+
 ## [0.2.0] - 2026-11-29
 
 ### Ditambahkan

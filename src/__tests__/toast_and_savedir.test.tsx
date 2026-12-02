@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { ToastOverlay } from "../components/ToastOverlay";
 import { SaveDirPicker } from "../components/SaveDirPicker";
+import { AddUrlModal } from "../components/AddUrlModal";
 import { useAppStore, mockSaveDirHistory } from "../store";
 
 describe("ToastOverlay auto-dismiss & SaveDirPicker history", () => {
@@ -100,5 +101,36 @@ describe("ToastOverlay auto-dismiss & SaveDirPicker history", () => {
     });
     expect(screen.queryByText("D:/Games/Archive")).toBeNull();
     expect(useAppStore.getState().saveDirHistory).toEqual(["D:/Mods/GameA"]);
+  });
+
+  it("updates saveDir in AddUrlModal on a single click from history even with pendingPrompt", async () => {
+    await useAppStore.getState().rememberSaveDir("D:/Mods/CustomFolder");
+    await useAppStore.getState().rememberSaveDir("C:/Users/Rijal/Downloads");
+
+    useAppStore.setState({
+      isAddModalOpen: true,
+      pendingPrompt: {
+        prompt_id: "prompt-1",
+        url: "https://example.com/archive.zip",
+        file_name: "archive.zip",
+        save_dir: "C:/Users/Rijal/Downloads",
+        headers: [],
+      },
+    });
+
+    render(<AddUrlModal />);
+
+    const input = screen.getByPlaceholderText("C:\\Users\\...\\Downloads") as HTMLInputElement;
+    expect(input.value).toBe("C:/Users/Rijal/Downloads");
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Riwayat Lokasi Folder"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("D:/Mods/CustomFolder"));
+    });
+
+    // Must change immediately on the FIRST click without being overwritten back
+    expect(input.value).toBe("D:/Mods/CustomFolder");
   });
 });

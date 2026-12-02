@@ -1,6 +1,6 @@
 [package]
 name = "turboget-host"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Native Messaging host bridge between TurboGet browser extension and Core LocalApi"
 

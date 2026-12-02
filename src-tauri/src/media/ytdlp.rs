@@ -396,7 +396,9 @@ fn build_ytdlp_base_cmd(ytdlp_bin: &Path, url: &str, headers: &[(String, String)
         }
     }
 
-    cmd.args(["--no-playlist", "--no-warnings"]);
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.args(["--no-playlist", "--no-warnings", "--encoding", "utf-8"]);
     if let Some(ff) = find_binary("ffmpeg", "TURBOGET_FFMPEG_PATH") {
         cmd.arg("--ffmpeg-location").arg(resolve_safe_binary(ff));
     }
@@ -930,12 +932,60 @@ pub async fn merge_audio_video_ffmpeg(
 
 fn strip_media_extension(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    for ext in [".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".mov", ".flv", ".ts"] {
+    for ext in [
+        ".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wav",
+        ".mov", ".flv", ".ts", ".avi", ".m4v", ".wmv",
+    ] {
         if lower.ends_with(ext) && name.len() > ext.len() {
             return name[..name.len() - ext.len()].to_string();
         }
     }
     name.to_string()
+}
+
+/// Decodes a line from a child process (stdout/stderr), handling both UTF-8 and Windows-1252 bytes
+/// cleanly so non-ASCII filenames (e.g. `Maître`) never trigger UTF-8 `InvalidData` read failures.
+pub fn decode_subprocess_bytes(raw: &[u8]) -> String {
+    let mut trimmed = raw;
+    if let Some(rest) = trimmed.strip_suffix(b"\n") {
+        trimmed = rest;
+    }
+    if let Some(rest) = trimmed.strip_suffix(b"\r") {
+        trimmed = rest;
+    }
+    if let Ok(utf8) = std::str::from_utf8(trimmed) {
+        return utf8.to_string();
+    }
+
+    const CP1252_80_9F: [char; 32] = [
+        '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}',
+        '\u{017D}', '\u{FFFD}', '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}',
+        '\u{2022}', '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}',
+        '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+    ];
+
+    let mut out = String::with_capacity(trimmed.len());
+    for &b in trimmed {
+        if b < 0x80 || b >= 0xA0 {
+            out.push(b as char);
+        } else {
+            out.push(CP1252_80_9F[(b - 0x80) as usize]);
+        }
+    }
+    out
+}
+
+async fn read_subprocess_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+) -> std::io::Result<Option<String>> {
+    buf.clear();
+    let n = reader.read_until(b'\n', buf).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    Ok(Some(decode_subprocess_bytes(buf)))
 }
 
 /// Download media cleanly via native parallel HLS/DASH engine + ffmpeg merge, or yt-dlp sidecar.
@@ -1166,8 +1216,9 @@ where
     let stderr_handle = tokio::spawn(async move {
         let mut buf = String::new();
         if let Some(err_stream) = stderr {
-            let mut r = BufReader::new(err_stream).lines();
-            while let Ok(Some(line)) = r.next_line().await {
+            let mut r = BufReader::new(err_stream);
+            let mut raw = Vec::new();
+            while let Ok(Some(line)) = read_subprocess_line(&mut r, &mut raw).await {
                 if !buf.is_empty() {
                     buf.push('\n');
                 }
@@ -1177,7 +1228,8 @@ where
         buf
     });
 
-    let mut reader = BufReader::new(stdout).lines();
+    let mut reader = BufReader::new(stdout);
+    let mut raw_line = Vec::new();
     let mut last_printed_path = String::new();
 
     loop {
@@ -1187,7 +1239,7 @@ where
         }
 
         tokio::select! {
-            line_res = reader.next_line() => {
+            line_res = read_subprocess_line(&mut reader, &mut raw_line) => {
                 match line_res {
                     Ok(Some(line)) => {
                         if let Some(prog) = parse_ytdlp_progress_line(&line) {
@@ -1324,5 +1376,25 @@ mod tests {
                 assert!(!is_reparse_point(&dir), "reparse point remained in PATH: {:?}", dir);
             }
         }
+    }
+
+    #[test]
+    fn test_decode_subprocess_bytes_handles_utf8_and_cp1252() {
+        // UTF-8 accented + Arabic filename
+        let utf8_line = "C:\\Users\\Rijal\\Downloads\\Maître_ماهر.mp3\r\n".as_bytes();
+        assert_eq!(
+            decode_subprocess_bytes(utf8_line),
+            "C:\\Users\\Rijal\\Downloads\\Maître_ماهر.mp3"
+        );
+
+        // Windows-1252 raw byte 0xEE ('î') at index 27 (matching failed log on Maître Gims)
+        let mut cp1252_line = b"C:\\Users\\Rijal\\Downloads\\Ma".to_vec();
+        cp1252_line.push(0xEE);
+        cp1252_line.extend_from_slice(b"tre Gims.mp3\n");
+        assert_eq!(cp1252_line[27], 0xEE);
+        assert_eq!(
+            decode_subprocess_bytes(&cp1252_line),
+            "C:\\Users\\Rijal\\Downloads\\Maître Gims.mp3"
+        );
     }
 }

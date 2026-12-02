@@ -13,7 +13,7 @@
   - Tab **Video Grabber** di dalam aplikasi desktop untuk menganalisis dan mengunduh video dari YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, HLS (`.m3u8`), DASH (`.mpd`), dan file video langsung (`.mp4`/`.webm`/`.mp3`).
   - Menampilkan semua resolusi beserta rincian ukuran (`Video + Audio ≈ Total`), codec (`H.264`, `VP9`, `AV1`), bitrate/FPS, serta auto-download `yt-dlp.exe` saat dibutuhkan dan merge otomatis menggunakan `ffmpeg`.
 - **Integrasi Ekstensi Browser & AutoStart Background:**
-  - Menu **Integrasi Browser** 1-klik untuk **Google Chrome**, **Microsoft Edge**, dan **Opera Browser** (plus registrasi otomatis Native Messaging Host; **Mozilla Firefox** bertanda *Soon on Store Addon*).
+  - Menu **Integrasi Browser** 1-klik untuk **Google Chrome**, **Microsoft Edge**, **Opera Browser**, dan **Mozilla Firefox** (terhubung langsung ke halaman Add-on resmi Mozilla Firefox Store + registrasi otomatis Native Messaging Host).
   - **AutoStart Windows (`--minimized`)**: Aplikasi otomatis berjalan di latar belakang (*System Tray*) saat komputer menyala dan menampilkan notifikasi Toast Windows native ketika unduhan selesai/gagal.
 - **Batch, Pola URL, Site Grabber & Scheduler:** Ekspansi pola angka/alfabet (`[001-100]`), crawler situs web berfilter ekstensi, impor/ekspor (`TXT`, `CSV`, `JSON`), penjadwal antrean, aksi daya OS (*Sleep / Hibernate / Shutdown*), serta inspektor **Checksum SHA-256 / SHA-512**.
 - **Antarmuka Modern & Dialog Native Windows:** Custom frameless title bar, mode Dark (*Nocturnal Cobalt*) & Light (*Clean Daylight*), serta dialog pemilih folder/file Windows Explorer modern (`IFileOpenDialog`).
@@ -73,8 +73,8 @@ npm run tauri build
 ```
 Hasil build akan tersedia di:
 - Binary utama: `src-tauri\target\release\turboget.exe`
-- Installer NSIS: `src-tauri\target\release\bundle\nsis\Take File Manager_0.2.0_x64-setup.exe`
-- Installer MSI: `src-tauri\target\release\bundle\msi\Take File Manager_0.2.0_x64_en-US.msi`
+- Installer NSIS: `src-tauri\target\release\bundle\nsis\Take File Manager_0.3.0_x64-setup.exe`
+- Installer MSI: `src-tauri\target\release\bundle\msi\Take File Manager_0.3.0_x64_en-US.msi`
 
 *(Catatan: Jika menemui kendala memori saat kompilasi paralel di Windows, jalankan dengan `$env:CARGO_BUILD_JOBS="2"` sebelum `npm run tauri build`.)*
 
@@ -100,7 +100,7 @@ Hasil build akan tersedia di:
      1. Buka tab baru di Chrome, kunjungi `chrome://extensions`.
      2. Aktifkan sakelar **Developer mode** di pojok kanan atas.
      3. Klik **Load unpacked** (lalu tempel path folder yang sudah disalin, atau cukup **seret & jatuhkan / drag & drop** folder `extension` ke halaman `chrome://extensions`).
-3. **Mozilla Firefox:** Saat ini bertanda **Soon on Store Addon** di menu Integrasi Browser. Bagi developer/pengguna lanjutan yang ingin mengemas `.xpi` lokal untuk diunggah/ditandatangani di Mozilla Add-ons (`addons.mozilla.org`) atau dimuat di Firefox Developer Edition/Nightly:
+3. **Mozilla Firefox:** Klik **Pasang dari Firefox Store** pada kartu Mozilla Firefox di menu Integrasi Browser untuk langsung membuka halaman resmi Add-on Take File Manager (`https://addons.mozilla.org/en-US/firefox/addon/take-file-manager/`) sekaligus mendaftarkan Native Messaging Host secara otomatis. Bagi developer yang ingin mengemas `.xpi` lokal secara manual:
    ```powershell
    python scripts/build-firefox-xpi.py
    ```

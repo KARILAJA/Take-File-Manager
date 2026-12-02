@@ -143,7 +143,8 @@ describe("M10 UI: Settings & Log Viewer Modal", () => {
       expect(screen.getAllByText("Microsoft Edge").length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText("Opera Browser")).toBeDefined();
       expect(screen.getByText("Mozilla Firefox")).toBeDefined();
-      expect(screen.getAllByText("Soon on Store Addon").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("Tersedia di Firefox Store").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("Pasang dari Firefox Store")).toBeDefined();
     });
 
     await act(async () => {

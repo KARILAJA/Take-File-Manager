@@ -403,7 +403,7 @@
                     url: primary.url,
                     formatId: a.format_id,
                     audioOnly: false,
-                    fileName: resolvedTitle,
+                    fileName: resolvedTitle ? `${resolvedTitle}.${(a.ext || "m4a").toLowerCase()}` : undefined,
                     isPageVideo: primary.isPageVideo
                   }
                 );

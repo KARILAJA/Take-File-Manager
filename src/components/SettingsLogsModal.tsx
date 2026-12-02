@@ -499,7 +499,9 @@ export const SettingsLogsModal: React.FC = () => {
                     ) : (
                       <div className="space-y-1.5">
                         <p className="text-[10.5px] text-tg-muted">
-                          {b.supports_cli_autoload
+                          {b.id === "firefox"
+                            ? "Membuka halaman resmi Add-on Mozilla Firefox Store & otomatis mendaftarkan Native Messaging Host (tanpa Developer Mode)."
+                            : b.supports_cli_autoload
                             ? "Mendukung muat otomatis (--load-extension) saat Edge/Opera dibuka, atau via Developer Mode."
                             : `Membuka panduan di ${b.name} + File Explorer folder ekstensi untuk Load unpacked (${b.extensions_url}).`}
                         </p>
@@ -509,7 +511,9 @@ export const SettingsLogsModal: React.FC = () => {
                             try {
                               const res = await integrateBrowser(b.id, false);
                               try {
-                                await navigator.clipboard?.writeText(res.extension_dir);
+                                await navigator.clipboard?.writeText(
+                                  b.id === "firefox" ? res.extensions_url : res.extension_dir
+                                );
                               } catch {
                                 // Clipboard unavailable
                               }
@@ -521,7 +525,11 @@ export const SettingsLogsModal: React.FC = () => {
                           className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-tg-primary-container px-3 py-1.5 font-semibold text-white hover:brightness-110"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          {b.supports_cli_autoload && !b.running
+                          {b.id === "firefox"
+                            ? b.extension_installed
+                              ? "Buka Halaman Firefox Add-on"
+                              : "Pasang dari Firefox Store"
+                            : b.supports_cli_autoload && !b.running
                             ? "Pasang Otomatis (1-Klik)"
                             : b.extension_installed
                             ? "Buka Panduan & Folder"

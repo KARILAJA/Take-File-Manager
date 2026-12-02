@@ -13,7 +13,7 @@ use crate::api::routes::{
     add_download_handler, cancel_download_handler, get_download_handler, list_downloads_handler,
     list_queues_handler, media_download_handler, media_probe_handler, pause_download_handler,
     probe_handler, refresh_url_handler, resume_download_handler, set_speed_limit_handler,
-    ws_events_handler, ApiState,
+    show_window_handler, ws_events_handler, ApiState,
 };
 use crate::manager::DownloadManager;
 
@@ -66,6 +66,7 @@ pub async fn start_local_api(
         .route("/v1/media/download", post(media_download_handler))
         .route("/v1/settings/speed-limit", put(set_speed_limit_handler))
         .route("/v1/queues", get(list_queues_handler))
+        .route("/v1/window/show", post(show_window_handler))
         .route("/v1/events", get(ws_events_handler))
         .with_state(state)
         .layer(middleware::from_fn_with_state(

@@ -107,7 +107,7 @@ export function App() {
         </div>
         <div className="flex items-center gap-4 font-mono text-[11px] tabular-nums">
           <span>Kecepatan Total: {formatSpeed(totalSpeed)}</span>
-          <span className="text-tg-primary font-semibold">v0.2.0</span>
+          <span className="text-tg-primary font-semibold">v0.3.0</span>
         </div>
       </footer>
 

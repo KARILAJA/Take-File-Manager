@@ -186,7 +186,7 @@ export const Sidebar: React.FC = () => {
 
       <div className="mt-4 pt-2 border-t border-tg-outline/30 px-1 text-[10px] text-tg-muted flex justify-between items-center">
         <span className="truncate font-medium">Take File Manager</span>
-        <span className="font-mono text-tg-secondary font-semibold">v0.2.0</span>
+        <span className="font-mono text-tg-secondary font-semibold">v0.3.0</span>
       </div>
     </aside>
   );

@@ -673,15 +673,27 @@ export async function tauriInvoke<T>(cmd: string, args: Record<string, unknown> 
         extension_installed: false,
         supports_developer_mode: false,
         supports_cli_autoload: false,
-        coming_soon: true,
-        status_label: "Soon on Store Addon",
-        extensions_url: "about:addons",
+        coming_soon: false,
+        status_label: "Tersedia di Firefox Store",
+        extensions_url: "https://addons.mozilla.org/en-US/firefox/addon/take-file-manager/",
       },
     ] as unknown as T;
   }
 
   if (cmd === "browser_integrate") {
     const bid = String(args.browserId || "chrome");
+    if (bid === "firefox") {
+      return {
+        browser_id: "firefox",
+        browser_name: "Mozilla Firefox",
+        extension_dir: "E:/Project/idm/extension",
+        extensions_url: "https://addons.mozilla.org/en-US/firefox/addon/take-file-manager/",
+        launched: true,
+        auto_loaded: false,
+        needs_relaunch: false,
+        message: "Halaman Add-on resmi Mozilla Firefox dibuka & Native Messaging Host Firefox otomatis terdaftar.",
+      } as unknown as T;
+    }
     return {
       browser_id: bid,
       browser_name: bid === "edge" ? "Microsoft Edge" : bid === "opera" ? "Opera Browser" : "Google Chrome",

@@ -35,7 +35,6 @@ export const AddUrlModal: React.FC = () => {
     mediaProbe,
     addDownload,
     getDefaultDownloadDir,
-    lastSaveDir,
     pickTorrentFile,
     t,
   } = useAppStore();
@@ -56,10 +55,12 @@ export const AddUrlModal: React.FC = () => {
   useEffect(() => {
     if (!isAddModalOpen) return;
 
+    const currentLastDir = useAppStore.getState().lastSaveDir;
+
     if (pendingPrompt) {
       setUrl(pendingPrompt.url);
       setFileName(pendingPrompt.file_name || "");
-      const initialDir = pendingPrompt.save_dir || lastSaveDir || "";
+      const initialDir = pendingPrompt.save_dir || currentLastDir || "";
       if (initialDir) {
         setSaveDir(initialDir);
       } else {
@@ -104,16 +105,16 @@ export const AddUrlModal: React.FC = () => {
           .catch(() => {})
           .finally(() => setProbing(false));
       }
-    } else if (!saveDir) {
-      if (lastSaveDir) {
-        setSaveDir(lastSaveDir);
-      } else {
-        getDefaultDownloadDir().then((dir) => {
-          if (dir) setSaveDir(dir);
-        });
-      }
+    } else if (currentLastDir) {
+      setSaveDir(currentLastDir);
+    } else {
+      getDefaultDownloadDir().then((dir) => {
+        if (dir) setSaveDir(dir);
+      });
     }
-  }, [isAddModalOpen, pendingPrompt, lastSaveDir]);
+    // Only initialize when modal opens or a new browser prompt arrives; never reset when user edits saveDir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddModalOpen, pendingPrompt?.prompt_id]);
 
   if (!isAddModalOpen) return null;
 
@@ -235,9 +236,9 @@ export const AddUrlModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-xl rounded-xl border border-tg-outline/40 bg-tg-card shadow-2xl overflow-hidden text-xs">
+      <div className="w-full max-w-xl rounded-xl border border-tg-outline/40 bg-tg-card shadow-2xl text-xs">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-tg-outline/30 px-4 py-3 bg-tg-low">
+        <div className="flex items-center justify-between rounded-t-xl border-b border-tg-outline/30 px-4 py-3 bg-tg-low">
           <div className="flex items-center gap-2.5 text-tg-ink font-semibold">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-tg-primary-container/20 text-tg-primary">
               <Download className="h-4 w-4" />
@@ -471,7 +472,7 @@ export const AddUrlModal: React.FC = () => {
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-end gap-2 border-t border-tg-outline/30 bg-tg-low px-4 py-3">
+        <div className="flex items-center justify-end gap-2 rounded-b-xl border-t border-tg-outline/30 bg-tg-low px-4 py-3">
           <button
             onClick={handleClose}
             className="rounded-lg px-3 py-1.5 text-tg-muted hover:bg-tg-high hover:text-tg-ink"
