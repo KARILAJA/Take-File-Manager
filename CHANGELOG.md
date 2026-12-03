@@ -19,6 +19,9 @@ Semua perubahan penting pada **Take File Manager (TFM)** dicatat dalam berkas in
 - **Single Instance & Fokus Jendela dari Start Menu / Tray:**
   - Menambahkan guard mutex Windows bernama `Local\TakeFileManager_SingleInstance_v1` di `lib.rs` agar membuka shortcut Start Menu saat aplikasi sudah berjalan di System Tray tidak lagi memunculkan proses atau ikon tray ganda.
   - Menambahkan endpoint Local API `POST /v1/window/show` (`routes.rs`, `server.rs`) dan `DownloadManager::wake_ui()` (`manager/mod.rs`) sehingga instance kedua membangunkan serta menampilkan jendela aplikasi yang sudah berjalan ke depan lalu keluar dengan bersih.
+- **Perbaikan Deteksi Ekstensi Browser (`Core Offline`) pada Instalasi Baru:**
+  - Membundel companion binary `turboget-host.exe` (`externalBin`) dan folder `extension/` (`resources`) langsung ke dalam installer NSIS & MSI melalui `tauri.conf.json` + `scripts/prepare-sidecar.mjs` + `src-tauri/build.rs`, sehingga ekstensi Firefox Store maupun Chrome/Edge/Opera langsung menemukan `turboget-host.exe` saat dipasang di komputer lain.
+  - Memperbaiki hook installer NSIS (`windows-hooks.nsh`) agar tidak menimpa registry Native Messaging Host ke berkas `$INSTDIR\com.turboget.host.json` yang tidak ada, serta memperluas registrasi dan pencarian profil browser ke Chromium & Vivaldi di `native_host.rs`.
 
 ### Diubah
 - Memperbarui versi aplikasi desktop, installer MSI & NSIS, CLI, Native Messaging Host, serta ekstensi browser (Chrome/Edge/Opera & Firefox) ke **`0.3.0`**.

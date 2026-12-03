@@ -1,5 +1,6 @@
 # Rust
 target/
+src-tauri/binaries/
 **/*.rs.bk
 Cargo.lock
 

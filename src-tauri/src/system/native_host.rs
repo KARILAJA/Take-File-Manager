@@ -88,6 +88,7 @@ fn collect_browser_extension_ids() -> BTreeSet<String> {
         roots.push(Path::new(&local_app_data).join("Google\\Chrome\\User Data"));
         roots.push(Path::new(&local_app_data).join("Microsoft\\Edge\\User Data"));
         roots.push(Path::new(&local_app_data).join("BraveSoftware\\Brave-Browser\\User Data"));
+        roots.push(Path::new(&local_app_data).join("Vivaldi\\User Data"));
     }
     if let Ok(app_data) = std::env::var("APPDATA") {
         // Opera stores Secure Preferences / Preferences directly inside the profile dir
@@ -123,6 +124,10 @@ pub fn resolve_extension_dir() -> Option<PathBuf> {
             let sibling = dir.join("extension");
             if sibling.join("manifest.json").exists() {
                 return Some(sibling);
+            }
+            let up_sibling = dir.join("_up_").join("extension");
+            if up_sibling.join("manifest.json").exists() {
+                return Some(up_sibling);
             }
             if let Some(repo) = dir
                 .parent()
@@ -183,6 +188,7 @@ pub fn auto_register_native_host(app_dir: &Path) {
                     r"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.turboget.host",
                     r"HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.turboget.host",
                     r"HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.turboget.host",
+                    r"HKCU\Software\Chromium\NativeMessagingHosts\com.turboget.host",
                 ] {
                     write_hkcu_default_value(key, &m_str);
                 }
